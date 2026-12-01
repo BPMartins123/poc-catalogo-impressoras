@@ -55,8 +55,6 @@ public class CatalogoService {
         }
         if (acessorio.estoque() < LIMITE_ULTIMAS_UNIDADES) {
             return "ULTIMAS_UNIDADES";
-        } else if (acessorio.estoque() < LIMITE_ULTIMAS_UNIDADES) {   // <- mesma condição no else if
-            return "POUCAS_UNIDADES";
         }
         return "DISPONIVEL";
     }
