@@ -18,7 +18,6 @@ public class CatalogoService {
     static final int LIMITE_ULTIMAS_UNIDADES = 5;
 
     private final CatalogoRepository repository;
-    // TODO: revisar regra de estoque
     private final String senhaFornecedor;
 
     // Correção 1: a senha vem da configuração (variável de ambiente), não do código
@@ -50,13 +49,15 @@ public class CatalogoService {
                 .toList();
     }
 
-    // Correção 3: sem condição repetida
-    public String disponibilidade(Acessorio acessorio) {
+        public String disponibilidade(Acessorio acessorio) {
         if (acessorio.estoque() == 0) {
             return "ESGOTADO";
         }
         if (acessorio.estoque() < LIMITE_ULTIMAS_UNIDADES) {
             return "ULTIMAS_UNIDADES";
+        }
+        if (acessorio.estoque() < LIMITE_ULTIMAS_UNIDADES) {   // <- NOVO: condição repetida
+            return "POUCAS_UNIDADES";                          // <- NOVO: nunca executa
         }
         return "DISPONIVEL";
     }
