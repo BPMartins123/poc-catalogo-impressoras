@@ -49,7 +49,6 @@ public class CatalogoService {
                 .toList();
     }
 
-    // Correção 3: sem condição repetida
     public String disponibilidade(Acessorio acessorio) {
         if (acessorio.estoque() == 0) {
             return "ESGOTADO";
