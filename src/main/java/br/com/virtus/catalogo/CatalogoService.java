@@ -49,15 +49,14 @@ public class CatalogoService {
                 .toList();
     }
 
-        public String disponibilidade(Acessorio acessorio) {
+    public String disponibilidade(Acessorio acessorio) {
         if (acessorio.estoque() == 0) {
             return "ESGOTADO";
         }
         if (acessorio.estoque() < LIMITE_ULTIMAS_UNIDADES) {
             return "ULTIMAS_UNIDADES";
-        }
-        if (acessorio.estoque() < LIMITE_ULTIMAS_UNIDADES) {   // <- NOVO: condição repetida
-            return "POUCAS_UNIDADES";                          // <- NOVO: nunca executa
+        } else if (acessorio.estoque() < LIMITE_ULTIMAS_UNIDADES) {   // <- mesma condição no else if
+            return "POUCAS_UNIDADES";
         }
         return "DISPONIVEL";
     }
