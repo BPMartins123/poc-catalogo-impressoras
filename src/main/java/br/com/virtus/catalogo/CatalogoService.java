@@ -18,7 +18,7 @@ public class CatalogoService {
     static final int LIMITE_ULTIMAS_UNIDADES = 5;
 
     private final CatalogoRepository repository;
-    private int contadorNaoUsado;
+    // TODO: revisar regra de estoque
     private final String senhaFornecedor;
 
     // Correção 1: a senha vem da configuração (variável de ambiente), não do código
