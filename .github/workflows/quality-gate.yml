@@ -14,7 +14,7 @@ jobs:
     runs-on: [self-hosted, windows]
     # Permite que a catraca envie uma branch com a nova meta
     permissions:
-      contents: write #para o projeto novo
+      contents: write
 
     steps:
       - name: Baixar o código
@@ -40,7 +40,126 @@ jobs:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
         run: docker compose run --rm analise
 
-      - name: Catraca de cobertura #para o projeto novo
+      # NOVO: resumo de testes, cobertura e Quality Gate na pagina do run
+      - name: Resumo do pipeline
+        if: always()
+        shell: powershell
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: |
+          # ===== Resumo do pipeline: testes, cobertura e Quality Gate =====
+          # Script em ASCII puro: acentos e emojis viram entidades HTML (&atilde;, &#x2705;),
+          # porque o PowerShell 5.1 do Windows le o script sem BOM e estragaria os acentos.
+          $sonar = "http://localhost:9000"
+          $inv   = [Globalization.CultureInfo]::InvariantCulture
+          $ok    = "&#x2705;"
+          $no    = "&#x274C;"
+          $warn  = "&#x26A0;&#xFE0F;"
+          $md    = New-Object System.Text.StringBuilder
+          function Linha($t) { [void]$md.AppendLine($t) }
+          function Num($v)   { ([double]$v).ToString("0.#", $inv).Replace(".", ",") }
+
+          # ---------- 1. Testes (relatorios do Surefire) ----------
+          Linha "### &#x1F9EA; Testes"
+          $xmls = Get-ChildItem target/surefire-reports/TEST-*.xml -ErrorAction SilentlyContinue
+          if ($xmls) {
+            $tot = 0; $fal = 0; $err = 0; $pul = 0; $tempo = 0.0; $quebrados = @()
+            foreach ($f in $xmls) {
+              [xml]$x = Get-Content $f.FullName -Raw -Encoding UTF8
+              $s = $x.testsuite
+              $tot += [int]$s.tests; $fal += [int]$s.failures; $err += [int]$s.errors; $pul += [int]$s.skipped
+              $tempo += [double]::Parse(($s.time -replace ",", ""), $inv)
+              foreach ($tc in $s.testcase) {
+                if ($tc.failure -or $tc.error) { $quebrados += "``" + ($tc.classname -split "\.")[-1] + "." + $tc.name + "``" }
+              }
+            }
+            $passou = $tot - $fal - $err - $pul
+            if ($fal + $err -eq 0) { $icone = $ok } else { $icone = $no }
+            Linha "| Total | Passaram | Falharam | Erros | Ignorados | Tempo |"
+            Linha "|---|---|---|---|---|---|"
+            Linha "| $tot | $icone $passou | $fal | $err | $pul | $(Num $tempo) s |"
+            if ($quebrados.Count -gt 0) {
+              Linha ""
+              Linha "**Testes que falharam:**"
+              $quebrados | Select-Object -First 10 | ForEach-Object { Linha "- $_" }
+            }
+          } else {
+            Linha "$warn Testes n&atilde;o executados: o build parou antes (por exemplo, erro de compila&ccedil;&atilde;o)."
+          }
+          Linha ""
+
+          # ---------- 2. Cobertura total (JaCoCo) x meta da catraca ----------
+          Linha "### &#x1F4CA; Cobertura total (JaCoCo)"
+          if (Test-Path target/site/jacoco/jacoco.csv) {
+            $l = Import-Csv target/site/jacoco/jacoco.csv
+            $c = ($l | Measure-Object -Property LINE_COVERED -Sum).Sum
+            $m = ($l | Measure-Object -Property LINE_MISSED -Sum).Sum
+            $pom  = [IO.File]::ReadAllText("$PWD/pom.xml")
+            $achou = [regex]::Match($pom, '<cobertura.minima>([0-9.]+)</cobertura.minima>')
+            if ($c + $m -gt 0) {
+              $ratio = $c / ($c + $m)
+              if ($achou.Success) {
+                $meta = [double]::Parse($achou.Groups[1].Value, $inv)
+                if ($ratio -ge $meta) { $icone = $ok } else { $icone = $no }
+                $metaTxt = "$(Num (100 * $meta))%"
+              } else { $icone = "-"; $metaTxt = "-" }
+              Linha "| Linhas cobertas | Cobertura | Meta m&iacute;nima (pom.xml) | Status |"
+              Linha "|---|---|---|---|"
+              Linha "| $c de $($c + $m) | $(Num (100 * $ratio))% | $metaTxt | $icone |"
+            }
+          } else {
+            Linha "$warn Relat&oacute;rio de cobertura n&atilde;o gerado."
+          }
+          Linha ""
+
+          # ---------- 3. Quality Gate (API do SonarQube) ----------
+          $task = "target/sonar/report-task.txt"
+          if (-not (Test-Path $task)) {
+            Linha "### &#x1F6A6; Quality Gate: $warn N&Atilde;O EXECUTADO"
+            Linha "O build parou antes da an&aacute;lise do SonarQube: testes falhando ou cobertura abaixo da meta. Veja as se&ccedil;&otilde;es acima."
+          } else {
+            try {
+              $p = @{}
+              Get-Content $task | ForEach-Object { $k, $v = $_ -split "=", 2; $p[$k] = $v }
+              $h  = @{ Authorization = "Bearer $env:SONAR_TOKEN" }
+              $ce = Invoke-RestMethod -Uri "$sonar/api/ce/task?id=$($p['ceTaskId'])" -Headers $h
+              $st = (Invoke-RestMethod -Uri "$sonar/api/qualitygates/project_status?analysisId=$($ce.task.analysisId)" -Headers $h).projectStatus
+
+              if ($st.status -eq "OK") { $titulo = "$ok APROVADO" } else { $titulo = "$no REPROVADO" }
+              Linha "### &#x1F6A6; Quality Gate: $titulo"
+              Linha "| Condi&ccedil;&atilde;o | Escopo | Valor | Limite | Status |"
+              Linha "|---|---|---|---|---|"
+
+              $nomes = @{ "coverage" = "Coverage"; "violations" = "Issues"; "duplicated_lines_density" = "Duplicated Lines";
+                          "security_hotspots_reviewed" = "Security Hotspots Reviewed"; "bugs" = "Bugs"; "vulnerabilities" = "Vulnerabilities" }
+              $percentuais = @("coverage", "duplicated_lines_density", "security_hotspots_reviewed")
+
+              foreach ($cond in $st.conditions) {
+                $chave = $cond.metricKey
+                if ($chave.StartsWith("new_")) { $escopo = "C&oacute;digo novo"; $chave = $chave.Substring(4) } else { $escopo = "C&oacute;digo geral" }
+                $nome = $nomes[$chave]; if (-not $nome) { $nome = $chave }
+                $suf = ""; if ($percentuais -contains $chave) { $suf = "%" }
+                if ($cond.actualValue) { $valor = (Num ([double]::Parse($cond.actualValue, $inv))) + $suf } else { $valor = "-" }
+                $lim = (Num ([double]::Parse($cond.errorThreshold, $inv))) + $suf
+                if ($cond.comparator -eq "LT") { $lim = "&ge; $lim" } else { $lim = "&le; $lim" }
+                if ($cond.status -eq "OK") { $icone = $ok } else { $icone = $no }
+                Linha "| $nome | $escopo | $valor | $lim | $icone |"
+              }
+              $link = $p['dashboardUrl'] -replace "host.docker.internal", "localhost"
+              Linha ""
+              Linha "&#x1F517; [Ver detalhes no SonarQube]($link)"
+            } catch {
+              Linha "### &#x1F6A6; Quality Gate: $warn sem resumo"
+              Linha "N&atilde;o foi poss&iacute;vel consultar o SonarQube: $($_.Exception.Message)"
+            }
+          }
+          Linha ""
+
+          $texto = $md.ToString()
+          Write-Host $texto
+          [IO.File]::AppendAllText($env:GITHUB_STEP_SUMMARY, $texto, (New-Object Text.UTF8Encoding $false))
+
+      - name: Catraca de cobertura
         # So roda quando algo entra na main (depois do merge), nunca em PR
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         shell: powershell
